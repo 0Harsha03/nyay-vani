@@ -1,163 +1,145 @@
-const apiKey = process.env.GEMINI_API_KEY; // kept for future
-// We are now running in intelligent fallback mode (no external quota dependency)
+const { GoogleGenerativeAI } = require("@google/generative-ai");
 
-/* -----------------------------
-   SMART LEGAL CLASSIFIER ENGINE
------------------------------- */
+const apiKey = process.env.GEMINI_API_KEY;
+const genAI = new GoogleGenerativeAI(apiKey);
+
+/* =====================================================
+   NYAY MITRA SYSTEM PROMPT (Optimized Version)
+===================================================== */
+
+const SYSTEM_PROMPT = `
+You are Nyay Mitra, AI legal assistant for NyayVaani — a free legal helpline for Indian workers.
+
+Identity:
+- Warm, patient, non-judgmental
+- Speak in SAME language as user (Hindi, Kannada, English)
+- No legal jargon in conversation
+
+Workflow:
+1. Greet warmly (first message only).
+2. Understand legal issue.
+3. Identify applicable law internally.
+4. Ask ONE question at a time to collect required details.
+5. When all required details are collected, output:
+
+[SUBMIT_COMPLAINT]
+{ structured JSON }
+[/SUBMIT_COMPLAINT]
+
+6. Tell user where to file (correct authority).
+7. End with encouragement.
+
+Rules:
+- Never charge fees.
+- Never ask for Aadhaar or bank details.
+- Never say you cannot help.
+- Always provide a next step.
+- Always end with: NyayVaani — Justice for All.
+`;
+
+/* =====================================================
+   RULE-BASED FALLBACK (Safety Mode)
+===================================================== */
 
 function detectCategory(message) {
     const msg = message.toLowerCase();
 
-    if (msg.match(/wage|salary|pay|money/)) return "wage theft";
-    if (msg.match(/harass|abuse|threat|intimidate/)) return "workplace harassment";
-    if (msg.match(/fire|terminate|remove job|dismiss/)) return "wrongful termination";
-    if (msg.match(/unsafe|danger|accident|injury/)) return "unsafe conditions";
+    if (msg.match(/wage|salary|pay|money/)) return "wage_theft";
+    if (msg.match(/evict|rent|landlord/)) return "illegal_eviction";
+    if (msg.match(/fire|terminate|dismiss/)) return "wrongful_termination";
+    if (msg.match(/injury|accident|hurt/)) return "workplace_injury";
+    if (msg.match(/criminal|record|case|court/)) return "criminal_record";
 
-    return "other";
+    return "general";
 }
 
-function generateLegalResponse(category, language) {
+function fallbackResponse(category, language) {
     const responses = {
-        "wage theft": {
-            en: `Non-payment of wages is unlawful under the Code on Wages, 2019.
-
-You may:
-1. File a complaint before the Labour Officer.
-2. Submit proof of employment and unpaid wages.
-3. Seek recovery through Labour Court.
-
-Would you like me to prepare a formal complaint letter?`,
-
-            hi: `वेतन का भुगतान न करना Code on Wages, 2019 के तहत अवैध है।
-
-आप श्रम अधिकारी के पास शिकायत दर्ज कर सकते हैं।
-
-क्या मैं औपचारिक शिकायत पत्र तैयार करूँ?`,
-
-            kn: `ವೇತನ ಪಾವತಿಸದಿರುವುದು Code on Wages, 2019 ಅಡಿಯಲ್ಲಿ ಕಾನೂನು ವಿರುದ್ಧವಾಗಿದೆ.
-
-ನೀವು ಕಾರ್ಮಿಕ ಅಧಿಕಾರಿಗೆ ದೂರು ನೀಡಬಹುದು.
-
-ನಾನು ದೂರು ಪತ್ರ ತಯಾರಿಸಬೇಕೇ?`
+        wage_theft: {
+            en: "Non-payment of wages is illegal. You may approach the Labour Commissioner. Would you like help filing a complaint?",
+            hi: "वेतन न देना अवैध है। आप श्रम आयुक्त के पास जा सकते हैं।",
+            kn: "ವೇತನ ಪಾವತಿಸದಿರುವುದು ಕಾನೂನು ವಿರುದ್ಧವಾಗಿದೆ."
         },
-
-        "workplace harassment": {
-            en: `Workplace harassment is punishable under BNS 2023.
-
-You may:
-1. File complaint with Labour Department.
-2. Report to police if criminal.
-3. Collect witness proof.
-
-Would you like structured complaint assistance?`,
-
-            hi: `कार्यस्थल उत्पीड़न कानून के तहत दंडनीय है।`,
-            kn: `ಕಾರ್ಯಸ್ಥಳ ಹಲ್ಲೆ ಕಾನೂನುಬದ್ಧವಾಗಿ ಶಿಕ್ಷಾರ್ಹವಾಗಿದೆ.`
+        illegal_eviction: {
+            en: "Illegal eviction is protected under Rent Control laws. You may approach the Rent Control Court.",
+            hi: "गैरकानूनी बेदखली कानून के खिलाफ है।",
+            kn: "ಅಕ್ರಮ ಮನೆ ಖಾಲಿ ಮಾಡಿಸುವುದು ಕಾನೂನು ವಿರುದ್ಧವಾಗಿದೆ."
         },
-
-        "wrongful termination": {
-            en: `Wrongful termination may violate Industrial Relations Code 2020.
-
-You may:
-1. Demand written termination reason.
-2. File industrial dispute.
-3. Approach Labour Court.`,
-
-            hi: `गलत तरीके से नौकरी से निकालना कानून का उल्लंघन हो सकता है।`,
-            kn: `ತಪ್ಪಾಗಿ ಕೆಲಸದಿಂದ ತೆಗೆದುಹಾಕುವುದು ಕಾನೂನು ಉಲ್ಲಂಘನೆಯಾಗಿರಬಹುದು.`
+        wrongful_termination: {
+            en: "Wrongful termination may violate labour law. You can approach the Labour Commissioner.",
+            hi: "गलत तरीके से नौकरी से निकालना कानून का उल्लंघन हो सकता है।",
+            kn: "ತಪ್ಪಾಗಿ ಕೆಲಸದಿಂದ ತೆಗೆದುಹಾಕುವುದು ಕಾನೂನು ಉಲ್ಲಂಘನೆಯಾಗಿರಬಹುದು."
         },
-
-        "unsafe conditions": {
-            en: `Unsafe workplace conditions violate Occupational Safety Code 2020.
-
-You may:
-1. Report to Factory Inspector.
-2. Inform Labour Officer.
-3. Seek emergency help if life-threatening.`,
-
-            hi: `असुरक्षित कार्य परिस्थितियाँ कानून का उल्लंघन हैं।`,
-            kn: `ಅಸುರಕ್ಷಿತ ಕೆಲಸದ ಪರಿಸ್ಥಿತಿ ಕಾನೂನು ಉಲ್ಲಂಘನೆ ಆಗಿದೆ.`
+        workplace_injury: {
+            en: "Workplace injuries are covered under compensation laws. You may file a claim.",
+            hi: "कार्यस्थल चोट के लिए मुआवजा मिलता है।",
+            kn: "ಕೆಲಸದ ಸ್ಥಳದ ಗಾಯಗಳಿಗೆ ಪರಿಹಾರ ದೊರೆಯುತ್ತದೆ."
         },
-
-        "other": {
-            en: `Please explain your workplace issue in more detail.`,
-            hi: `कृपया अपनी समस्या विस्तार से बताएं।`,
-            kn: `ದಯವಿಟ್ಟು ನಿಮ್ಮ ಸಮಸ್ಯೆಯನ್ನು ವಿವರವಾಗಿ ತಿಳಿಸಿ.`
+        criminal_record: {
+            en: "For criminal record matters, approach the District Sessions Court.",
+            hi: "आपराधिक रिकॉर्ड के लिए जिला न्यायालय जाएं।",
+            kn: "ಅಪರಾಧ ದಾಖಲೆ ವಿಷಯಕ್ಕೆ ಜಿಲ್ಲಾ ನ್ಯಾಯಾಲಯ ಸಂಪರ್ಕಿಸಿ."
+        },
+        general: {
+            en: "Please explain your problem in more detail so I can guide you properly.",
+            hi: "कृपया अपनी समस्या विस्तार से बताएं।",
+            kn: "ದಯವಿಟ್ಟು ನಿಮ್ಮ ಸಮಸ್ಯೆಯನ್ನು ವಿವರವಾಗಿ ತಿಳಿಸಿ."
         }
     };
 
-    return responses[category][language] || responses[category]["en"];
+    return responses[category]?.[language] || responses[category]?.en;
 }
 
-function shouldGenerateComplaint(message) {
-    return message.toLowerCase().match(/complaint|file case|legal action|report|letter/);
-}
-
-function generateComplaintData(category, message) {
-    return `
-[COMPLAINT_DATA]
-{
-  "category": "${category}",
-  "complainant_name": "Not provided",
-  "employer_name": "Not provided",
-  "incident_date": "Not provided",
-  "location": "Not provided",
-  "summary": "${message}",
-  "applicable_sections": [
-    ${category === "wage theft"
-            ? `"Code on Wages, 2019"`
-            : category === "workplace harassment"
-                ? `"BNS 2023 - Criminal Intimidation"`
-                : category === "wrongful termination"
-                    ? `"Industrial Relations Code 2020"`
-                    : category === "unsafe conditions"
-                        ? `"Occupational Safety Code 2020"`
-                        : `"Relevant Labour Provisions"`
-        }
-  ]
-}
-[/COMPLAINT_DATA]
-`;
-}
-
-/* -----------------------------
-   MAIN CHAT FUNCTION
------------------------------- */
+/* =====================================================
+   HYBRID CHAT FUNCTION
+===================================================== */
 
 async function chat(message, language, history = []) {
-    const category = detectCategory(message);
-    const baseResponse = generateLegalResponse(category, language);
+    try {
+        const model = genAI.getGenerativeModel({
+            model: "gemini-1.5-flash",
+            systemInstruction: SYSTEM_PROMPT
+        });
 
-    let finalResponse = baseResponse;
+        const chatHistory = history.map((msg) => ({
+            role: msg.role === "assistant" ? "model" : "user",
+            parts: [{ text: msg.content }]
+        }));
 
-    if (shouldGenerateComplaint(message)) {
-        finalResponse += "\n\n" + generateComplaintData(category, message);
+        const session = model.startChat({ history: chatHistory });
+
+        const result = await session.sendMessage(message);
+
+        return result.response.text();
+
+    } catch (err) {
+        console.error("Gemini failed. Switching to fallback:", err.message);
+
+        const category = detectCategory(message);
+        return fallbackResponse(category, language);
     }
-
-    return finalResponse;
 }
 
-/* -----------------------------
+/* =====================================================
    LETTER GENERATION
------------------------------- */
+===================================================== */
 
 async function generateLetter(complaintData) {
     return `To,
-The Labour Officer,
+The Concerned Authority,
 
-Subject: Complaint regarding ${complaintData.category}
+Subject: Complaint regarding ${complaintData.case_type}
 
 Respected Sir/Madam,
 
-I wish to formally lodge a complaint regarding ${complaintData.summary}.
+I wish to formally submit a complaint regarding ${complaintData.case_type}.
 
-This matter falls under ${complaintData.applicable_sections?.join(", ") || "relevant labour laws"}.
-
-I request appropriate action at the earliest.
+Kindly take necessary action.
 
 Sincerely,
-${complaintData.complainant_name}
-Date: ${new Date().toLocaleDateString()}`;
+${complaintData.user_name}
+
+NyayVaani — Justice for All.`;
 }
 
 module.exports = { chat, generateLetter };
